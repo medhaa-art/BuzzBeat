@@ -1,0 +1,16 @@
+out/
+out-test/
+target/
+build/
+.gradle/
+*.class
+*.jar
+.firebase/
+serviceAccountKey.json
+firebase-debug.log
+.env
+.env.*
+!.env.example
+node_modules/
+.DS_Store
+Thumbs.db

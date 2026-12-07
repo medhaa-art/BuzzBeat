@@ -1,0 +1,664 @@
+rules_version = '2';
+
+// ===============================================================
+// Assumed Data Model
+// ===============================================================
+//
+// This security rules file assumes the following Cloud Firestore data structures
+// for the Party Jukebox (BuzzBeat) web application:
+//
+// Collection: users_public
+// Document ID: {userId} (Firebase Auth UID)
+// Fields:
+//   - uid: string (required, must equal userId, immutable on update) - User's Firebase Auth UID
+//   - displayName: string (required, 1..80 chars) - Public display name shown in UI
+//   - photoURL: string (optional, "" or valid http/https URL, max 500 chars) - Public avatar URL
+//   - activeSessionId: string (optional, 0..32 chars) - Active room code user is listening in
+//   - activeSessionName: string (optional, 0..80 chars) - Active room display name
+//   - musicProvider: string (optional, enum: NONE, SPOTIFY, APPLE_MUSIC, BUZZBEAT_CATALOG)
+//   - updatedAt: timestamp (required) - Last profile sync timestamp
+//
+// Collection: users_private
+// Document ID: {userId} (Firebase Auth UID)
+// Fields:
+//   - uid: string (required, must equal userId, immutable on update) - User's Firebase Auth UID
+//   - email: string (required, "" or valid email format, max 200 chars) - Private PII email
+//   - createdAt: timestamp (required, immutable on update) - Account creation/sync timestamp
+//
+// Subcollection: users_private/{userId}/favorites
+// Document ID: {favId} (canonical song key)
+// Fields:
+//   - id: string (required, 1..120 chars, == favId, immutable on update) - Track identifier
+//   - title: string (required, 1..120 chars) - Song title
+//   - artist: string (required, 1..120 chars) - Artist name
+//   - genre: string (required, 1..40 chars) - Music genre
+//   - mood: string (required, enum: CHILL_STUDY, WORKOUT, PARTY_HYPE, LOFI_NIGHT) - Song mood tag
+//   - durationSec: number (required, 10..3600) - Track length in seconds
+//   - provider: string (optional, 0..32 chars) - Media provider key
+//   - audioUrl: string (optional, "" or valid http/https URL, max 500 chars)
+//   - artworkUrl: string (optional, "" or valid http/https URL, max 500 chars)
+//   - externalUri: string (optional, 0..200 chars) - External provider URI
+//   - createdAt: timestamp (required, immutable on update) - Favorite timestamp
+//
+// Subcollection: users_private/{userId}/joinedRooms
+// Document ID: {roomId} (sessionId)
+// Fields:
+//   - sessionId: string (required, 3..64 chars, == roomId, immutable on update) - Room ID
+//   - name: string (required, 1..80 chars) - Room display name
+//   - joinedAt: timestamp (required, immutable on update) - Join timestamp
+//
+// Collection: sessions
+// Document ID: {sessionId} (3..64 char room code, e.g. BUZZ-101)
+// Fields:
+//   - sessionId: string (required, 3..64 chars, immutable on update) - Session code
+//   - name: string (required, 1..80 chars) - Session display title
+//   - mood: string (required, enum: CHILL_STUDY, WORKOUT, PARTY_HYPE, LOFI_NIGHT) - Active mood
+//   - hostUid: string (required, 1..128 chars, == request.auth.uid on create, immutable on update)
+//   - hostName: string (required, 1..80 chars) - Display name of host
+//   - isActive: bool (required) - Whether session is active
+//   - nowPlayingSongId: string (required, 0..120 chars) - Currently playing track ID or ""
+//   - nowPlayingTitle: string (required, 0..120 chars) - Currently playing track title or ""
+//   - nowPlayingArtist: string (required, 0..120 chars) - Currently playing track artist or ""
+//   - nowPlayingGenre: string (required, 0..40 chars) - Currently playing track genre or ""
+//   - nowPlayingDurationSec: number (required, 0..86400) - Duration of current track in seconds
+//   - totalDurationSec: number (required, 0..10000000) - Total playlist duration in seconds
+//   - playing: bool (optional) - Synced playback active/paused state
+//   - nowPlayingStartedAtMs: number (optional, 0..10000000000000) - Synced track start epoch ms
+//   - playbackProvider: string (optional, 0..32 chars) - Active playback provider key
+//   - nowPlayingAudioUrl: string (optional, "" or valid http/https URL, max 500 chars)
+//   - nowPlayingArtworkUrl: string (optional, "" or valid http/https URL, max 500 chars)
+//   - nowPlayingExternalUri: string (optional, 0..200 chars) - External provider URI
+//   - playbackUpdatedByUid: string (optional, 0..128 chars) - UID that updated playback state
+//   - isPrivate: bool (optional) - Whether room requires a private join code
+//   - codeHash: string (optional, 0..128 chars) - Hash of private room code
+//   - updatedAt: timestamp (required) - Last session sync timestamp
+//
+// Subcollection: sessions/{sessionId}/songs
+// Document ID: {songId} (canonical song key)
+// Fields:
+//   - id: string (required, 1..120 chars, immutable on update) - Track identifier
+//   - title: string (required, 1..120 chars) - Song title
+//   - artist: string (required, 1..120 chars) - Artist name
+//   - genre: string (required, 1..40 chars) - Music genre
+//   - mood: string (required, enum: CHILL_STUDY, WORKOUT, PARTY_HYPE, LOFI_NIGHT) - Song mood tag
+//   - durationSec: number (required, 10..3600) - Track length in seconds
+//   - upvotes: number (required, 0..1000000) - Current upvote count
+//   - downvotes: number (optional, 0..1000000) - Current downvote count
+//   - priorityScore: number (required, 0..100000000) - Computed smart queue priority score
+//   - status: string (required, enum: QUEUED, PLAYING, PLAYED) - Playback status
+//   - addedByUid: string (required, 1..128 chars, == request.auth.uid on create, immutable on update)
+//   - addedByName: string (required, 1..80 chars) - Display name of submitter
+//   - provider: string (optional, 0..32 chars) - Media provider key
+//   - audioUrl: string (optional, "" or valid http/https URL, max 500 chars)
+//   - artworkUrl: string (optional, "" or valid http/https URL, max 500 chars)
+//   - externalUri: string (optional, 0..200 chars) - External provider URI
+//   - createdAt: timestamp (required, immutable on update) - Submission timestamp
+//
+// Subcollection: sessions/{sessionId}/votes
+// Document ID: {voteId} ({uid}_{songId})
+// Fields:
+//   - uid: string (required, == request.auth.uid, immutable) - Voter's Firebase Auth UID
+//   - songId: string (required, 1..120 chars, immutable) - Voted song ID
+//   - direction: number (optional, 1 or -1) - Vote direction (upvote = 1, downvote = -1)
+//   - createdAt: timestamp (required, immutable) - Vote creation timestamp
+//
+// Subcollection: sessions/{sessionId}/genreVotes
+// Document ID: {genreKey} (normalized genre key)
+// Fields:
+//   - genre: string (required, 1..40 chars, immutable on update) - Genre display name
+//   - votes: number (required, 0..1000000) - Total genre vote count
+//   - updatedAt: timestamp (required) - Last genre vote sync timestamp
+//
+// Subcollection: sessions/{sessionId}/members
+// Document ID: {memberUid} (Firebase Auth UID)
+// Fields:
+//   - uid: string (required, == memberUid, == request.auth.uid, immutable on update)
+//   - displayName: string (required, 1..80 chars) - Member display name
+//   - photoURL: string (required, "" or valid http/https URL, max 500 chars)
+//   - role: string (required, enum: HOST, LISTENER) - Member role in session
+//   - musicProvider: string (required, enum: NONE, SPOTIFY, APPLE_MUSIC, BUZZBEAT_CATALOG)
+//   - joinedAt: timestamp (required, immutable on update) - Initial join timestamp
+//   - lastSeenAt: timestamp (required) - Heartbeat timestamp
+//
+// Subcollection: sessions/{sessionId}/secrets
+// Document ID: {secretId} (e.g. "joinCode")
+// Fields:
+//   - code: string (required, 1..32 chars) - Host-only plaintext private room join code
+//   - updatedAt: timestamp (required) - Last secret update timestamp
+//
+// Collection: friendships
+// Document ID: {pairId} (<minUid>_<maxUid>)
+// Fields:
+//   - pairId: string (required, 3..260 chars, == pairId, immutable on update)
+//   - members: list (required, 2 unique strings 1..128 chars, contains fromUid and toUid, immutable)
+//   - fromUid: string (required, 1..128 chars) - Sender UID
+//   - toUid: string (required, 1..128 chars) - Recipient UID
+//   - fromName: string (required, 1..80 chars) - Sender display name
+//   - toName: string (required, 1..80 chars) - Recipient display name
+//   - status: string (required, enum: PENDING, ACCEPTED, DECLINED)
+//   - roomId: string (required, 0..32 chars) - Optional invited room code
+//   - roomName: string (required, 0..80 chars) - Optional invited room name
+//   - createdAt: timestamp (required, immutable on update)
+//   - updatedAt: timestamp (required)
+//
+// ===============================================================
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // ===============================================================
+    // Helper Functions
+    // ===============================================================
+
+    // Check if the user is authenticated
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+
+    // Check if user owns the resource (for user-owned documents)
+    function isOwner(userId) {
+      return isAuthenticated() && request.auth.uid == userId;
+    }
+
+    // Verify UID hasn't been tampered with on create
+    function uidUnchanged() {
+      return !('uid' in request.resource.data) ||
+        request.resource.data.uid == request.auth.uid;
+    }
+
+    // Ensure uid field is not modified on update
+    function uidNotModified() {
+      return !('uid' in request.resource.data) ||
+        request.resource.data.uid == resource.data.uid;
+    }
+
+    // Validate required fields exist
+    function hasRequiredFields(fields) {
+      return request.resource.data.keys().hasAll(fields);
+    }
+
+    // Validate that the document contains only the allowed fields
+    function hasOnlyAllowedFields(fields) {
+      return request.resource.data.keys().hasOnly(fields);
+    }
+
+    // Validate that immutable fields have not changed on update
+    function areImmutableFieldsUnchanged(fields) {
+      return !request.resource.data.diff(resource.data).affectedKeys().hasAny(fields);
+    }
+
+    // Validate string length on a field in request.resource.data
+    function validStringLength(field, minLen, maxLen) {
+      return request.resource.data[field] is string &&
+        request.resource.data[field].size() >= minLen &&
+        request.resource.data[field].size() <= maxLen;
+    }
+
+    // Validate an optional string field length in data
+    function isValidOptionalString(data, field, minLen, maxLen) {
+      return !(field in data) ||
+        (data[field] is string &&
+         data[field].size() >= minLen &&
+         data[field].size() <= maxLen);
+    }
+
+    // Validate URL format (must start with https:// or http://)
+    function isValidUrl(url) {
+      return url is string &&
+        (url.matches("^https://.*") || url.matches("^http://.*"));
+    }
+
+    // Validate a string is "" or a valid http/https URL within maxLen
+    function isValidEmptyOrUrl(val, maxLen) {
+      return val is string &&
+        val.size() <= maxLen &&
+        (val == "" || isValidUrl(val));
+    }
+
+    // Validate an optional field is "" or a valid http/https URL within maxLen
+    function isValidOptionalEmptyOrUrl(data, field, maxLen) {
+      return !(field in data) || isValidEmptyOrUrl(data[field], maxLen);
+    }
+
+    // Validate email format
+    function isValidEmail(email) {
+      return email is string &&
+        email.matches("^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\\.[a-zA-Z]{2,}$");
+    }
+
+    // Validate supported Party Jukebox mood enum
+    function isValidMood(mood) {
+      return mood is string &&
+        mood in ['CHILL_STUDY', 'WORKOUT', 'PARTY_HYPE', 'LOFI_NIGHT'];
+    }
+
+    // Validate supported SongTrack status enum
+    function isValidSongStatus(status) {
+      return status is string &&
+        status in ['QUEUED', 'PLAYING', 'PLAYED'];
+    }
+
+    // Validate supported music provider enum
+    function isValidMusicProvider(provider) {
+      return provider is string &&
+        provider in ['NONE', 'SPOTIFY', 'APPLE_MUSIC', 'BUZZBEAT_CATALOG'];
+    }
+
+    // Validate supported session member role enum
+    function isValidMemberRole(role) {
+      return role is string &&
+        role in ['HOST', 'LISTENER'];
+    }
+
+    // Validate supported friendship status enum
+    function isValidFriendshipStatus(status) {
+      return status is string &&
+        status in ['PENDING', 'ACCEPTED', 'DECLINED'];
+    }
+
+    // ===============================================================
+    // Domain Validators (Called in BOTH create and update rules)
+    // ===============================================================
+
+    function isValidPublicUser(data, userId) {
+      return hasRequiredFields(['uid', 'displayName', 'updatedAt']) &&
+        hasOnlyAllowedFields([
+          'uid', 'displayName', 'photoURL',
+          'activeSessionId', 'activeSessionName', 'musicProvider', 'updatedAt'
+        ]) &&
+        data.uid is string &&
+        data.uid == userId &&
+        validStringLength('displayName', 1, 80) &&
+        isValidOptionalEmptyOrUrl(data, 'photoURL', 500) &&
+        isValidOptionalString(data, 'activeSessionId', 0, 32) &&
+        isValidOptionalString(data, 'activeSessionName', 0, 80) &&
+        (!('musicProvider' in data) || isValidMusicProvider(data.musicProvider)) &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidPrivateUser(data, userId) {
+      return hasRequiredFields(['uid', 'email', 'createdAt']) &&
+        hasOnlyAllowedFields(['uid', 'email', 'createdAt']) &&
+        data.uid is string &&
+        data.uid == userId &&
+        data.email is string &&
+        data.email.size() <= 200 &&
+        (data.email == "" || isValidEmail(data.email)) &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidSession(data) {
+      return hasRequiredFields([
+          'sessionId', 'name', 'mood', 'hostUid', 'hostName', 'isActive',
+          'nowPlayingSongId', 'nowPlayingTitle', 'nowPlayingArtist',
+          'nowPlayingGenre', 'nowPlayingDurationSec', 'totalDurationSec', 'updatedAt'
+        ]) &&
+        hasOnlyAllowedFields([
+          'sessionId', 'name', 'mood', 'hostUid', 'hostName', 'isActive',
+          'nowPlayingSongId', 'nowPlayingTitle', 'nowPlayingArtist',
+          'nowPlayingGenre', 'nowPlayingDurationSec', 'totalDurationSec',
+          'playing', 'nowPlayingStartedAtMs',
+          'playbackProvider', 'nowPlayingAudioUrl', 'nowPlayingArtworkUrl',
+          'nowPlayingExternalUri', 'playbackUpdatedByUid',
+          'isPrivate', 'codeHash', 'updatedAt'
+        ]) &&
+        validStringLength('sessionId', 3, 64) &&
+        validStringLength('name', 1, 80) &&
+        isValidMood(data.mood) &&
+        validStringLength('hostUid', 1, 128) &&
+        validStringLength('hostName', 1, 80) &&
+        data.isActive is bool &&
+        validStringLength('nowPlayingSongId', 0, 120) &&
+        validStringLength('nowPlayingTitle', 0, 120) &&
+        validStringLength('nowPlayingArtist', 0, 120) &&
+        validStringLength('nowPlayingGenre', 0, 40) &&
+        data.nowPlayingDurationSec is number &&
+        data.nowPlayingDurationSec >= 0 &&
+        data.nowPlayingDurationSec <= 86400 &&
+        data.totalDurationSec is number &&
+        data.totalDurationSec >= 0 &&
+        data.totalDurationSec <= 10000000 &&
+        (!('playing' in data) || data.playing is bool) &&
+        (!('nowPlayingStartedAtMs' in data) ||
+          (data.nowPlayingStartedAtMs is number &&
+           data.nowPlayingStartedAtMs >= 0 &&
+           data.nowPlayingStartedAtMs <= 10000000000000)) &&
+        isValidOptionalString(data, 'playbackProvider', 0, 32) &&
+        isValidOptionalEmptyOrUrl(data, 'nowPlayingAudioUrl', 500) &&
+        isValidOptionalEmptyOrUrl(data, 'nowPlayingArtworkUrl', 500) &&
+        isValidOptionalString(data, 'nowPlayingExternalUri', 0, 200) &&
+        isValidOptionalString(data, 'playbackUpdatedByUid', 0, 128) &&
+        (!('isPrivate' in data) || data.isPrivate is bool) &&
+        isValidOptionalString(data, 'codeHash', 0, 128) &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidSong(data) {
+      return hasRequiredFields([
+          'id', 'title', 'artist', 'genre', 'mood', 'durationSec',
+          'upvotes', 'priorityScore', 'status', 'addedByUid', 'addedByName', 'createdAt'
+        ]) &&
+        hasOnlyAllowedFields([
+          'id', 'title', 'artist', 'genre', 'mood', 'durationSec',
+          'upvotes', 'downvotes', 'priorityScore', 'status', 'addedByUid', 'addedByName',
+          'provider', 'audioUrl', 'artworkUrl', 'externalUri', 'createdAt'
+        ]) &&
+        validStringLength('id', 1, 120) &&
+        validStringLength('title', 1, 120) &&
+        validStringLength('artist', 1, 120) &&
+        validStringLength('genre', 1, 40) &&
+        isValidMood(data.mood) &&
+        data.durationSec is number &&
+        data.durationSec >= 10 &&
+        data.durationSec <= 3600 &&
+        data.upvotes is number &&
+        data.upvotes >= 0 &&
+        data.upvotes <= 1000000 &&
+        (!('downvotes' in data) ||
+          (data.downvotes is number &&
+           data.downvotes >= 0 &&
+           data.downvotes <= 1000000)) &&
+        data.priorityScore is number &&
+        data.priorityScore >= 0 &&
+        data.priorityScore <= 100000000 &&
+        isValidSongStatus(data.status) &&
+        validStringLength('addedByUid', 1, 128) &&
+        validStringLength('addedByName', 1, 80) &&
+        isValidOptionalString(data, 'provider', 0, 32) &&
+        isValidOptionalEmptyOrUrl(data, 'audioUrl', 500) &&
+        isValidOptionalEmptyOrUrl(data, 'artworkUrl', 500) &&
+        isValidOptionalString(data, 'externalUri', 0, 200) &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidFavorite(data, favId) {
+      return hasRequiredFields([
+          'id', 'title', 'artist', 'genre', 'mood', 'durationSec', 'createdAt'
+        ]) &&
+        hasOnlyAllowedFields([
+          'id', 'title', 'artist', 'genre', 'mood', 'durationSec',
+          'provider', 'audioUrl', 'artworkUrl', 'externalUri', 'createdAt'
+        ]) &&
+        validStringLength('id', 1, 120) &&
+        data.id == favId &&
+        validStringLength('title', 1, 120) &&
+        validStringLength('artist', 1, 120) &&
+        validStringLength('genre', 1, 40) &&
+        isValidMood(data.mood) &&
+        data.durationSec is number &&
+        data.durationSec >= 10 &&
+        data.durationSec <= 3600 &&
+        isValidOptionalString(data, 'provider', 0, 32) &&
+        isValidOptionalEmptyOrUrl(data, 'audioUrl', 500) &&
+        isValidOptionalEmptyOrUrl(data, 'artworkUrl', 500) &&
+        isValidOptionalString(data, 'externalUri', 0, 200) &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidVote(data, voteId) {
+      return hasRequiredFields(['uid', 'songId', 'createdAt']) &&
+        hasOnlyAllowedFields(['uid', 'songId', 'direction', 'createdAt']) &&
+        data.uid is string &&
+        data.uid == request.auth.uid &&
+        data.uid.size() >= 1 &&
+        data.uid.size() <= 128 &&
+        validStringLength('songId', 1, 120) &&
+        voteId == request.auth.uid + '_' + data.songId &&
+        (!('direction' in data) ||
+          (data.direction is number && data.direction in [1, -1])) &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidGenreVote(data) {
+      return hasRequiredFields(['genre', 'votes', 'updatedAt']) &&
+        hasOnlyAllowedFields(['genre', 'votes', 'updatedAt']) &&
+        validStringLength('genre', 1, 40) &&
+        data.votes is number &&
+        data.votes >= 0 &&
+        data.votes <= 1000000 &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidMember(data, memberUid) {
+      return hasRequiredFields([
+          'uid', 'displayName', 'photoURL', 'role', 'musicProvider', 'joinedAt', 'lastSeenAt'
+        ]) &&
+        hasOnlyAllowedFields([
+          'uid', 'displayName', 'photoURL', 'role', 'musicProvider', 'joinedAt', 'lastSeenAt'
+        ]) &&
+        data.uid is string &&
+        data.uid == memberUid &&
+        data.uid == request.auth.uid &&
+        data.uid.size() >= 1 &&
+        data.uid.size() <= 128 &&
+        validStringLength('displayName', 1, 80) &&
+        isValidEmptyOrUrl(data.photoURL, 500) &&
+        isValidMemberRole(data.role) &&
+        isValidMusicProvider(data.musicProvider) &&
+        data.joinedAt is timestamp &&
+        data.lastSeenAt is timestamp;
+    }
+
+    function isValidRoomSecret(data) {
+      return hasRequiredFields(['code', 'updatedAt']) &&
+        hasOnlyAllowedFields(['code', 'updatedAt']) &&
+        validStringLength('code', 1, 32) &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidJoinedRoom(data, roomId) {
+      return hasRequiredFields(['sessionId', 'name', 'joinedAt']) &&
+        hasOnlyAllowedFields(['sessionId', 'name', 'joinedAt']) &&
+        validStringLength('sessionId', 3, 64) &&
+        data.sessionId == roomId &&
+        validStringLength('name', 1, 80) &&
+        data.joinedAt is timestamp;
+    }
+
+    function isValidFriendship(data, pairId) {
+      return hasRequiredFields([
+          'pairId', 'members', 'fromUid', 'toUid', 'fromName', 'toName',
+          'status', 'roomId', 'roomName', 'createdAt', 'updatedAt'
+        ]) &&
+        hasOnlyAllowedFields([
+          'pairId', 'members', 'fromUid', 'toUid', 'fromName', 'toName',
+          'status', 'roomId', 'roomName', 'createdAt', 'updatedAt'
+        ]) &&
+        validStringLength('pairId', 3, 260) &&
+        data.pairId == pairId &&
+        validStringLength('fromUid', 1, 128) &&
+        validStringLength('toUid', 1, 128) &&
+        data.fromUid != data.toUid &&
+        ((data.fromUid < data.toUid && data.pairId == data.fromUid + '_' + data.toUid) ||
+         (data.toUid < data.fromUid && data.pairId == data.toUid + '_' + data.fromUid)) &&
+        data.members is list &&
+        data.members.size() == 2 &&
+        data.members[0] is string &&
+        data.members[0].size() >= 1 &&
+        data.members[0].size() <= 128 &&
+        data.members[1] is string &&
+        data.members[1].size() >= 1 &&
+        data.members[1].size() <= 128 &&
+        data.members[0] != data.members[1] &&
+        data.fromUid in data.members &&
+        data.toUid in data.members &&
+        validStringLength('fromName', 1, 80) &&
+        validStringLength('toName', 1, 80) &&
+        isValidFriendshipStatus(data.status) &&
+        validStringLength('roomId', 0, 32) &&
+        validStringLength('roomName', 0, 80) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    // ===============================================================
+    // Collection Rules
+    // ===============================================================
+
+    // Public user profiles (non-PII displayName, photoURL, active room, provider)
+    match /users_public/{userId} {
+      allow read: if isAuthenticated();
+      allow create: if isOwner(userId) &&
+        uidUnchanged() &&
+        isValidPublicUser(request.resource.data, userId);
+      allow update: if isOwner(userId) &&
+        uidNotModified() &&
+        isValidPublicUser(request.resource.data, userId) &&
+        areImmutableFieldsUnchanged(['uid']);
+      allow delete: if isOwner(userId);
+    }
+
+    // Strictly private user PII (email)
+    match /users_private/{userId} {
+      allow read: if isOwner(userId);
+      allow create: if isOwner(userId) &&
+        uidUnchanged() &&
+        isValidPrivateUser(request.resource.data, userId);
+      allow update: if isOwner(userId) &&
+        uidNotModified() &&
+        isValidPrivateUser(request.resource.data, userId) &&
+        areImmutableFieldsUnchanged(['uid', 'createdAt']);
+      allow delete: if isOwner(userId);
+
+      // User's private saved favorite songs
+      match /favorites/{favId} {
+        allow read: if isOwner(userId);
+        allow create: if isOwner(userId) &&
+          isValidFavorite(request.resource.data, favId);
+        allow update: if isOwner(userId) &&
+          isValidFavorite(request.resource.data, favId) &&
+          areImmutableFieldsUnchanged(['id', 'createdAt']);
+        allow delete: if isOwner(userId);
+      }
+
+      // User's private joined rooms history
+      match /joinedRooms/{roomId} {
+        allow read: if isOwner(userId);
+        allow create: if isOwner(userId) &&
+          isValidJoinedRoom(request.resource.data, roomId);
+        allow update: if isOwner(userId) &&
+          isValidJoinedRoom(request.resource.data, roomId) &&
+          areImmutableFieldsUnchanged(['sessionId', 'joinedAt']);
+        allow delete: if isOwner(userId);
+      }
+    }
+
+    // Collaborative shared playlist sessions
+    match /sessions/{sessionId} {
+      allow read: if isAuthenticated();
+      allow create: if isAuthenticated() &&
+        isValidSession(request.resource.data) &&
+        request.resource.data.hostUid == request.auth.uid;
+      allow update: if isAuthenticated() &&
+        isValidSession(request.resource.data) &&
+        areImmutableFieldsUnchanged(['hostUid', 'sessionId']) &&
+        (request.auth.uid == resource.data.hostUid ||
+         request.resource.data.diff(resource.data).affectedKeys().hasOnly(['totalDurationSec', 'mood', 'updatedAt']));
+      allow delete: if isAuthenticated() &&
+        resource.data.hostUid == request.auth.uid;
+
+      // Songs inside a collaborative session
+      match /songs/{songId} {
+        allow read: if isAuthenticated();
+        allow create: if isAuthenticated() &&
+          exists(/databases/$(database)/documents/sessions/$(sessionId)) &&
+          isValidSong(request.resource.data) &&
+          request.resource.data.addedByUid == request.auth.uid;
+        allow update: if isAuthenticated() &&
+          isValidSong(request.resource.data) &&
+          areImmutableFieldsUnchanged(['addedByUid', 'id', 'createdAt']) &&
+          (request.auth.uid == get(/databases/$(database)/documents/sessions/$(sessionId)).data.hostUid ||
+           request.resource.data.diff(resource.data).affectedKeys().hasOnly(['upvotes', 'downvotes', 'priorityScore']));
+        allow delete: if isAuthenticated() &&
+          (resource.data.addedByUid == request.auth.uid ||
+           get(/databases/$(database)/documents/sessions/$(sessionId)).data.hostUid == request.auth.uid);
+      }
+
+      // Per-user song vote tracking documents ({uid}_{songId})
+      match /votes/{voteId} {
+        allow read: if isAuthenticated();
+        allow create: if isAuthenticated() &&
+          exists(/databases/$(database)/documents/sessions/$(sessionId)) &&
+          isValidVote(request.resource.data, voteId);
+        allow update: if isAuthenticated() &&
+          resource.data.uid == request.auth.uid &&
+          isValidVote(request.resource.data, voteId) &&
+          areImmutableFieldsUnchanged(['uid', 'songId', 'createdAt']);
+        allow delete: if isAuthenticated() &&
+          (resource.data.uid == request.auth.uid ||
+           get(/databases/$(database)/documents/sessions/$(sessionId)).data.hostUid == request.auth.uid);
+      }
+
+      // Genre vote counts per session
+      match /genreVotes/{genreKey} {
+        allow read: if isAuthenticated();
+        allow create: if isAuthenticated() &&
+          exists(/databases/$(database)/documents/sessions/$(sessionId)) &&
+          isValidGenreVote(request.resource.data);
+        allow update: if isAuthenticated() &&
+          exists(/databases/$(database)/documents/sessions/$(sessionId)) &&
+          isValidGenreVote(request.resource.data) &&
+          areImmutableFieldsUnchanged(['genre']);
+        allow delete: if isAuthenticated() &&
+          get(/databases/$(database)/documents/sessions/$(sessionId)).data.hostUid == request.auth.uid;
+      }
+
+      // Active listeners & host presence inside a session
+      match /members/{memberUid} {
+        allow read: if isAuthenticated();
+        allow create: if isOwner(memberUid) &&
+          exists(/databases/$(database)/documents/sessions/$(sessionId)) &&
+          isValidMember(request.resource.data, memberUid);
+        allow update: if isOwner(memberUid) &&
+          exists(/databases/$(database)/documents/sessions/$(sessionId)) &&
+          isValidMember(request.resource.data, memberUid) &&
+          areImmutableFieldsUnchanged(['uid', 'joinedAt']);
+        allow delete: if isOwner(memberUid) ||
+          (isAuthenticated() &&
+           get(/databases/$(database)/documents/sessions/$(sessionId)).data.hostUid == request.auth.uid);
+      }
+
+      // Host-only private room join code secret
+      match /secrets/{secretId} {
+        allow read: if isAuthenticated() &&
+          get(/databases/$(database)/documents/sessions/$(sessionId)).data.hostUid == request.auth.uid;
+        allow create, update: if isAuthenticated() &&
+          exists(/databases/$(database)/documents/sessions/$(sessionId)) &&
+          get(/databases/$(database)/documents/sessions/$(sessionId)).data.hostUid == request.auth.uid &&
+          isValidRoomSecret(request.resource.data);
+        allow delete: if isAuthenticated() &&
+          get(/databases/$(database)/documents/sessions/$(sessionId)).data.hostUid == request.auth.uid;
+      }
+    }
+
+    // Friendships / room invites between authenticated users
+    match /friendships/{pairId} {
+      allow get: if isAuthenticated() &&
+        (resource == null || request.auth.uid in resource.data.members);
+      allow list: if isAuthenticated() &&
+        request.auth.uid in resource.data.members;
+      allow create: if isAuthenticated() &&
+        isValidFriendship(request.resource.data, pairId) &&
+        request.resource.data.fromUid == request.auth.uid &&
+        request.resource.data.status == 'PENDING';
+      allow update: if isAuthenticated() &&
+        request.auth.uid in resource.data.members &&
+        isValidFriendship(request.resource.data, pairId) &&
+        areImmutableFieldsUnchanged(['pairId', 'members', 'createdAt']) &&
+        ((resource.data.status == 'PENDING' &&
+          request.auth.uid == resource.data.toUid &&
+          request.resource.data.status in ['ACCEPTED', 'DECLINED'] &&
+          areImmutableFieldsUnchanged(['fromUid', 'toUid'])) ||
+         (resource.data.status == 'DECLINED' &&
+          request.resource.data.status == 'PENDING' &&
+          request.resource.data.fromUid == request.auth.uid));
+      allow delete: if isAuthenticated() &&
+        request.auth.uid in resource.data.members;
+    }
+
+    // Default deny for all other paths
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

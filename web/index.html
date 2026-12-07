@@ -1,0 +1,404 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>BuzzBeat — Collaborative Multiplayer Music Queue</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;700&family=Plus+Jakarta+Sans:wght@400;500;600;700&family=JetBrains+Mono:wght@500;600&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="/styles.css?v=11" />
+</head>
+<body data-mood="PARTY_HYPE">
+  <div class="ambient-glow" aria-hidden="true"></div>
+
+  <header class="topbar">
+    <div class="brand">
+      <div class="brand-badge">🎧</div>
+      <div>
+        <h1>BuzzBeat</h1>
+        <p class="subtitle">Collaborative Multiplayer Music Queue</p>
+      </div>
+    </div>
+
+    <div class="status-pills">
+      <span id="javaStatusPill" class="pill pill-live">⚡ Engine: Connecting…</span>
+      <span id="firestoreStatusPill" class="pill pill-muted">🔥 Firestore: Connecting…</span>
+      <button id="openMusicModalBtn" class="pill pill-action" type="button">🎵 Music Account: Catalog Audio</button>
+    </div>
+
+    <div class="auth-header" id="authHeader">
+      <div id="userBadge" class="user-badge hidden">
+        <img id="userAvatar" class="avatar hidden" alt="User avatar" />
+        <div>
+          <div id="userNameLabel" class="user-name"></div>
+          <div id="userEmailLabel" class="user-email"></div>
+        </div>
+        <button id="signOutBtn" class="btn btn-ghost btn-sm" type="button">Sign Out</button>
+      </div>
+      <button id="openAuthBtn" class="btn btn-primary btn-sm" type="button">Sign In to Join</button>
+    </div>
+  </header>
+
+  <main class="layout">
+    <!-- Left Column: Auth, Sessions, Now Playing Deck & Add Song -->
+    <section class="stack">
+      <!-- Auth Gate Card -->
+      <article id="authCard" class="card auth-card">
+        <div class="card-head">
+          <h2>Sign In to BuzzBeat</h2>
+          <span class="tag">Firebase Auth</span>
+        </div>
+        <p class="muted">Sign in with Email/Password or Google to listen with friends, connect Spotify/Apple Music, and send friend requests.</p>
+
+        <div class="auth-tabs" role="tablist">
+          <button id="tabSignIn" class="auth-tab active" type="button">Sign In</button>
+          <button id="tabSignUp" class="auth-tab" type="button">Create Account</button>
+        </div>
+
+        <form id="emailAuthForm" class="form-grid">
+          <label id="displayNameField" class="field hidden">
+            <span>DJ / Display Name</span>
+            <input id="authDisplayName" type="text" placeholder="e.g. Alex Beats" maxlength="60" />
+          </label>
+          <label class="field">
+            <span>Email Address</span>
+            <input id="authEmail" type="email" required placeholder="friend@example.com" />
+          </label>
+          <label class="field">
+            <span>Password</span>
+            <input id="authPassword" type="password" required minlength="6" placeholder="At least 6 characters" />
+          </label>
+          <button id="emailAuthSubmit" class="btn btn-primary" type="submit">Sign In with Email</button>
+        </form>
+
+        <div class="divider"><span>or continue with</span></div>
+
+        <button id="googleSignInBtn" class="btn btn-google" type="button">
+          <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">
+            <path fill="#EA4335" d="M12 10.2v3.9h5.4c-.2 1.2-1.4 3.6-5.4 3.6-3.2 0-5.9-2.7-5.9-6s2.7-6 5.9-6c1.9 0 3.1.8 3.8 1.5l2.6-2.5C16.7 3.1 14.6 2.2 12 2.2 6.6 2.2 2.2 6.6 2.2 12s4.4 9.8 9.8 9.8c5.7 0 9.4-4 9.4-9.6 0-.6-.1-1.1-.2-1.6H12z"/>
+          </svg>
+          Sign in with Google
+        </button>
+        <p id="authError" class="feedback error hidden"></p>
+      </article>
+
+      <!-- Active Session & Mood Selector -->
+      <article class="card">
+        <div class="card-head">
+          <div>
+            <h2>Shared Music Sessions</h2>
+            <p class="muted small">Host playback syncs live to every listener in the room</p>
+          </div>
+          <button id="toggleNewSessionBtn" class="btn btn-secondary btn-sm" type="button">+ New Room</button>
+        </div>
+
+        <form id="newSessionForm" class="inline-form hidden">
+          <input id="newSessionName" type="text" placeholder="Room name (e.g. Friday Rooftop)" maxlength="60" required />
+          <input id="newSessionCode" type="password" autocomplete="off" placeholder="Private code (auto if blank)" maxlength="32" />
+          <select id="newSessionMood">
+            <option value="PARTY_HYPE">Party Hype</option>
+            <option value="CHILL_STUDY">Chill Study</option>
+            <option value="WORKOUT">Workout</option>
+            <option value="LOFI_NIGHT">Lo-Fi Night</option>
+          </select>
+          <label class="private-toggle" title="Hide room from public session list (joinable by private code or friend invite)">
+            <input id="newSessionPrivate" type="checkbox" checked />
+            <span>Private</span>
+          </label>
+          <button class="btn btn-primary btn-sm" type="submit">Create</button>
+        </form>
+
+        <div class="join-row">
+          <input id="joinCodeInput" type="password" autocomplete="off" placeholder="Enter private room code to join…" maxlength="32" />
+          <button id="toggleJoinCodeBtn" class="btn btn-ghost btn-sm" type="button" title="Show/hide code">👁</button>
+          <button id="joinSessionBtn" class="btn btn-ghost btn-sm" type="button">Join Room</button>
+        </div>
+
+        <div id="sessionList" class="session-chips"></div>
+      </article>
+
+      <!-- Now Playing Deck -->
+      <article class="card deck-card">
+        <div class="card-head">
+          <div>
+            <div class="room-code-bar">
+              <span class="eyebrow" id="sessionCodeLabel">PRIVATE ROOM</span>
+              <span id="activeUsersPill" class="pill pill-live hidden">🟢 0 active</span>
+              <button id="revealRoomCodeBtn" class="btn btn-ghost btn-xs hidden" type="button">👁 Show Code</button>
+              <button id="copyRoomCodeBtn" class="btn btn-ghost btn-xs hidden" type="button">📋 Copy</button>
+            </div>
+            <h2 id="sessionTitleLabel">Main Floor Jukebox</h2>
+            <div id="activeUsersStrip" class="active-users-strip hidden"></div>
+          </div>
+          <div class="deck-head-right">
+            <div class="duration-box">
+              <span class="muted tiny">Playlist Duration</span>
+              <strong id="totalDurationLabel" class="mono">00:00</strong>
+            </div>
+            <div class="delete-room-controls">
+              <button id="leaveRoomBtn" class="btn btn-ghost btn-sm hidden" type="button">🚪 Leave Room</button>
+              <div id="deleteRoomControls" class="delete-room-controls hidden">
+                <button id="deleteRoomBtn" class="btn btn-danger btn-sm" type="button">🗑 Delete Room</button>
+                <div id="deleteConfirmWrap" class="person-actions hidden">
+                  <button id="confirmDeleteRoomBtn" class="btn btn-danger btn-sm" type="button">Confirm Delete</button>
+                  <button id="cancelDeleteRoomBtn" class="btn btn-ghost btn-sm" type="button">Cancel</button>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div class="mood-bar">
+          <span class="muted tiny">Room Mood:</span>
+          <div id="moodButtons" class="mood-pills">
+            <button type="button" class="mood-pill" data-mood="CHILL_STUDY">☕ Chill Study</button>
+            <button type="button" class="mood-pill" data-mood="WORKOUT">🔥 Workout</button>
+            <button type="button" class="mood-pill" data-mood="PARTY_HYPE">🪩 Party Hype</button>
+            <button type="button" class="mood-pill" data-mood="LOFI_NIGHT">🌙 Lo-Fi Night</button>
+          </div>
+        </div>
+
+        <div class="now-playing">
+          <div class="vinyl-disc" id="vinylDisc">
+            <img id="nowArtwork" class="vinyl-art hidden" alt="Album art" />
+            <div id="vinylCore" class="vinyl-core">♫</div>
+          </div>
+          <div class="track-meta">
+            <div class="now-label">
+              <span id="playbackBadge" class="badge-playing">NOW PLAYING</span>
+              <span id="threadBadge" class="mono tiny muted">sync: live</span>
+              <span id="providerBadge" class="tag hidden">Catalog Audio</span>
+            </div>
+            <h3 id="nowTitle">Waiting for tracks…</h3>
+            <p id="nowArtist" class="muted">Add a song below to start the party</p>
+            <div class="track-tags">
+              <span id="nowGenre" class="tag">—</span>
+              <span id="nowPriority" class="tag">Priority 0</span>
+              <span id="nowAddedBy" class="muted tiny"></span>
+            </div>
+          </div>
+        </div>
+
+        <div class="progress-wrap">
+          <div class="progress-track">
+            <div id="progressFill" class="progress-fill" style="width: 0%"></div>
+          </div>
+          <div class="progress-times mono">
+            <span id="elapsedLabel">00:00</span>
+            <span id="remainingLabel">Remaining queue: 00:00</span>
+            <span id="durationLabel">00:00</span>
+          </div>
+        </div>
+
+        <div class="player-controls">
+          <button id="playPauseBtn" class="btn btn-primary" type="button">⏯ Host Play / Pause</button>
+          <button id="skipNextBtn" class="btn btn-secondary" type="button">⏭ Host Next Track</button>
+          <span id="listenerPlaybackHint" class="tag hidden">🎧 Host controls playback • Suggest &amp; vote below</span>
+          <button id="nowFavBtn" class="btn btn-ghost" type="button" title="Save current track to Favorites">☆ Favorite</button>
+          <button id="audioSynthBtn" class="btn btn-ghost" type="button">🔇 Room Audio: Off</button>
+          <label class="volume-wrap" title="Room audio volume">
+            <span class="tiny muted">Vol</span>
+            <input id="roomVolume" type="range" min="0" max="1" step="0.05" value="0.7" />
+          </label>
+        </div>
+        <div id="ytPlayerBox" class="hidden" style="margin-top: 10px; border-radius: 12px; overflow: hidden; width: fit-content; border: 1px solid var(--border);">
+          <div id="ytPlayerMount"></div>
+        </div>
+        <p id="playbackModeHint" class="muted tiny hidden" style="margin: 10px 0 0;"></p>
+      </article>
+
+      <!-- Search Catalog & Add Song Form -->
+      <article class="card">
+        <div class="card-head">
+          <h2>Add Song to Shared Playlist</h2>
+          <span class="tag">Duplicate Guard Active</span>
+        </div>
+
+        <form id="catalogSearchForm" class="join-row">
+          <input id="catalogSearchInput" type="text" placeholder="Search Spotify / Apple Music catalog (e.g. Daft Punk, Blinding Lights)…" maxlength="80" />
+          <button class="btn btn-secondary btn-sm" type="submit">🔍 Search Songs</button>
+        </form>
+        <div id="catalogResults" class="catalog-results hidden"></div>
+
+        <form id="addSongForm" class="form-grid two-col">
+          <label class="field">
+            <span>Song Title</span>
+            <input id="songTitle" type="text" required maxlength="120" placeholder="e.g. Starboy" />
+          </label>
+          <label class="field">
+            <span>Artist Name</span>
+            <input id="songArtist" type="text" required maxlength="120" placeholder="e.g. The Weeknd" />
+          </label>
+          <label class="field">
+            <span>Duration (MM:SS or seconds)</span>
+            <input id="songDuration" type="text" required value="03:20" placeholder="03:20 or 200" />
+          </label>
+          <label class="field">
+            <span>Music Genre</span>
+            <select id="songGenre">
+              <option value="Pop">Pop</option>
+              <option value="Synthwave">Synthwave</option>
+              <option value="Lo-Fi">Lo-Fi</option>
+              <option value="Electronic">Electronic</option>
+              <option value="EDM">EDM</option>
+              <option value="Hip-Hop">Hip-Hop</option>
+              <option value="Rock">Rock</option>
+              <option value="Indie">Indie</option>
+              <option value="Jazz">Jazz</option>
+              <option value="Ambient">Ambient</option>
+              <option value="Acoustic">Acoustic</option>
+              <option value="Classical">Classical</option>
+            </select>
+          </label>
+          <label class="field full-span">
+            <span>Track Mood</span>
+            <select id="songMood">
+              <option value="PARTY_HYPE">PARTY_HYPE — Crowd-pleaser / Dance</option>
+              <option value="CHILL_STUDY">CHILL_STUDY — Focus / Acoustic</option>
+              <option value="WORKOUT">WORKOUT — Cardio / High Energy</option>
+              <option value="LOFI_NIGHT">LOFI_NIGHT — Late Night Grooves</option>
+            </select>
+          </label>
+          <label class="field full-span">
+            <span>YouTube or Direct MP3 URL (optional — plays full track for everyone)</span>
+            <div class="join-row" style="margin-bottom: 0;">
+              <input id="songMediaUrl" type="text" maxlength="450" placeholder="https://www.youtube.com/watch?v=... or https://.../song.mp3" />
+              <button id="findOnYouTubeBtn" class="btn btn-ghost btn-sm" type="button" title="Search this song on YouTube to copy its full-track link">🔎 Find on YouTube</button>
+            </div>
+          </label>
+          <input id="songAudioUrl" type="hidden" />
+          <input id="songArtworkUrl" type="hidden" />
+          <input id="songExternalUri" type="hidden" />
+          <input id="songProvider" type="hidden" value="BUZZBEAT_CATALOG" />
+          <button class="btn btn-primary full-span" type="submit">+ Submit Track to Queue</button>
+        </form>
+        <p id="songFeedback" class="feedback hidden"></p>
+      </article>
+    </section>
+
+    <!-- Right Column: Smart Queue, People in Room, Friends & Common Rooms, Genre Voting & History -->
+    <section class="stack">
+      <article class="card">
+        <div class="card-head">
+          <div>
+            <h2>Smart Music Queue</h2>
+            <p class="muted small">Most upvoted song plays first • Downvotes lower queue rank</p>
+          </div>
+          <div class="person-actions">
+            <button id="queueFavFilterBtn" class="btn btn-ghost btn-sm" type="button">★ Favs Only</button>
+            <span id="queueCountBadge" class="pill">0 queued</span>
+          </div>
+        </div>
+        <div id="queueList" class="queue-list"></div>
+      </article>
+
+      <!-- My Favorites Quick-Find & Quick-Queue -->
+      <article class="card">
+        <div class="card-head">
+          <div>
+            <h2>⭐ My Favorites</h2>
+            <p class="muted small">Save tracks you love to find and queue them in one click</p>
+          </div>
+          <span id="favoritesCountBadge" class="pill">0 saved</span>
+        </div>
+        <div class="join-row">
+          <input id="favoritesSearchInput" type="search" placeholder="Quick find favorites by title, artist, or genre…" maxlength="80" />
+        </div>
+        <div id="favoritesList" class="people-list"></div>
+      </article>
+
+      <!-- Active Users in Room + Send Friend Requests -->
+      <article id="roomMembersCard" class="card">
+        <div class="card-head">
+          <div>
+            <h2>Active Users in Room</h2>
+            <p class="muted small">Active right now — send a friend request to connect</p>
+          </div>
+          <span id="roomMembersCount" class="pill">0 active</span>
+        </div>
+        <div id="roomMembersList" class="people-list"></div>
+      </article>
+
+      <!-- Friends & Common Rooms -->
+      <article class="card">
+        <div class="card-head">
+          <div>
+            <h2>Friends &amp; Common Rooms</h2>
+            <p class="muted small">Accept friend requests and jump into each other's active rooms</p>
+          </div>
+          <span id="friendsCountBadge" class="pill">0 friends</span>
+        </div>
+        <div id="friendRequestsSection" class="friends-subsection hidden">
+          <div class="tiny muted uppercase">Incoming &amp; Sent Requests</div>
+          <div id="friendRequestsList" class="people-list"></div>
+        </div>
+        <div id="friendsList" class="people-list"></div>
+      </article>
+
+      <article class="card">
+        <div class="card-head">
+          <div>
+            <h2>Genre-Based Voting</h2>
+            <p class="muted small">Vote for a genre to boost every matching track in the queue</p>
+          </div>
+        </div>
+        <div id="genreVoteGrid" class="genre-grid"></div>
+      </article>
+
+      <article class="card">
+        <div class="card-head">
+          <h2>Recently Played</h2>
+          <span id="historyCountBadge" class="muted tiny">0 tracks</span>
+        </div>
+        <div id="historyList" class="history-list"></div>
+      </article>
+    </section>
+  </main>
+
+  <!-- Music Account Connection Modal (Spotify + Apple Music) -->
+  <div id="musicModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="musicModalTitle">
+    <div class="card modal-card">
+      <div class="card-head">
+        <div>
+          <h2 id="musicModalTitle">Connect Your Music Account</h2>
+          <p class="muted small">Stream via Spotify Premium, Apple Music, or BuzzBeat's built-in catalog audio</p>
+        </div>
+        <button id="closeMusicModalBtn" class="btn btn-ghost btn-sm" type="button">✕ Close</button>
+      </div>
+
+      <div class="provider-box">
+        <div class="provider-head">
+          <strong>Spotify (OAuth 2.0 PKCE + Web Playback SDK)</strong>
+          <span id="spotifyStatusTag" class="tag">Not Connected</span>
+        </div>
+        <p class="muted tiny">Add <code class="mono" id="spotifyRedirectDisplay">https://buzzbeat-db81e.web.app/</code> as a Redirect URI in your Spotify Developer Dashboard app, then paste your Client ID below (Spotify Premium required for full browser streaming).</p>
+        <div class="join-row">
+          <input id="spotifyClientIdInput" type="text" placeholder="Spotify Client ID" />
+          <button id="connectSpotifyBtn" class="btn btn-primary btn-sm" type="button">Connect Spotify</button>
+          <button id="disconnectSpotifyBtn" class="btn btn-ghost btn-sm hidden" type="button">Disconnect</button>
+        </div>
+      </div>
+
+      <div class="provider-box">
+        <div class="provider-head">
+          <strong>Apple Music (MusicKit JS)</strong>
+          <span id="appleStatusTag" class="tag">Not Connected</span>
+        </div>
+        <p class="muted tiny">Paste an Apple Music Developer Token (JWT from your Apple Developer MusicKit key) and authorize your Apple Music account for full Apple Music streaming.</p>
+        <div class="join-row">
+          <input id="appleDevTokenInput" type="password" placeholder="Apple Music Developer Token (JWT)" />
+          <button id="connectAppleBtn" class="btn btn-secondary btn-sm" type="button">Connect Apple Music</button>
+          <button id="disconnectAppleBtn" class="btn btn-ghost btn-sm hidden" type="button">Disconnect</button>
+        </div>
+      </div>
+
+      <p id="musicModalFeedback" class="feedback hidden"></p>
+    </div>
+  </div>
+
+  <div id="toast" class="toast hidden" role="status"></div>
+
+  <script type="module" src="/app.js?v=11"></script>
+</body>
+</html>

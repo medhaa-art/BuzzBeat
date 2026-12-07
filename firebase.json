@@ -1,0 +1,42 @@
+{
+  "auth": {
+    "providers": {
+      "emailPassword": true,
+      "googleSignIn": {
+        "oAuthBrandDisplayName": "BuzzBeat",
+        "supportEmail": "medhaaputhran@gmail.com",
+        "authorizedRedirectUris": [
+          "https://buzzbeat-db81e.firebaseapp.com/__/auth/handler",
+          "https://buzzbeat-db81e.web.app/__/auth/handler",
+          "https://buzzbeat-db81e.web.app",
+          "http://localhost:8080"
+        ]
+      }
+    }
+  },
+  "firestore": {
+    "rules": "firestore.rules",
+    "indexes": "firestore.indexes.json"
+  },
+  "hosting": {
+    "site": "buzzbeat-db81e",
+    "public": "web",
+    "ignore": [
+      "firebase.json",
+      "**/.*",
+      "**/node_modules/**"
+    ],
+    "headers": [
+      {
+        "source": "**/*.@(js|css|html)",
+        "headers": [
+          {
+            "key": "Cache-Control",
+            "value": "no-cache"
+          }
+        ]
+      }
+    ],
+    "cleanUrls": true
+  }
+}
